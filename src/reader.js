@@ -3,19 +3,28 @@
 const {createApp, nextTick, markRaw} = Vue;
 const catalog = window.CATALOG, byId = new Map(catalog.map(r=>[r.id,r]));
 const chapters = catalog.filter(r=>r.id.startsWith('C')), lessons = catalog.filter(r=>r.id.includes('.'));
+const lessonIds = new Set(lessons.map(r=>r.id));
 const store = (name,value) => { try {localStorage.setItem('analysis-reader-1:'+name,JSON.stringify(value))}catch{} };
 const get = (name,other) => {try {return JSON.parse(localStorage.getItem('analysis-reader-1:'+name))??other}catch{return other}};
+function readBookmarks(){
+  const ids=get('saved',[]);
+  return Array.isArray(ids)?ids.filter(id=>lessonIds.has(id)):[];
+}
 const $ = (node,sel)=>node.querySelector(sel), $$ = (node,sel)=>Array.from(node.querySelectorAll(sel));
+const mapSize=new ResizeObserver(([{target,contentRect}])=>{
+  const page=$(target,'.page');
+  if(page?.offsetWidth)target.style.setProperty('--scale',contentRect.width/page.offsetWidth);
+});
 const path = (id,anchor='')=>'#/'+id+(anchor?'/'+anchor:'');
 const icons = {
  menu:'M3 5h18 M3 12h18 M3 19h18',search:'M16 16l5 5 M18 10.5a7.5 7.5 0 1 0-15 0 7.5 7.5 0 1 0 15 0',
- focus:'M4 8V4h4 M16 4h4v4 M20 16v4h-4 M8 20H4v-4 M15 12a3 3 0 1 0-6 0 3 3 0 1 0 6 0',
  bookmark:'M6 3h12a1 1 0 0 1 1 1v17l-7-5-7 5V4a1 1 0 0 1 1-1Z',
  print:'M6 9V3h12v6 M6 17H3V9h18v8h-3 M6 14h12v7H6Z M17 11.5h1',
+ copy:'M9 8h10a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z M16 5V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2',
  grid:'M8 3h8v5H8Z M2 16h8v5H2Z M14 16h8v5h-8Z M12 8v4M6 16v-4h12v4',
- down:'M6 9l6 6 6-6', up:'M6 15l6-6 6 6',close:'M5 5l14 14M19 5 5 19',
+ down:'M6 9l6 6 6-6',close:'M5 5l14 14M19 5 5 19',
  read:'M12 6Q8 3 2 5v14q5-2 10 1 5-3 10-1V5q-6-2-10 1v14',
- check:'M4 12l5 5L20 6',arrow:'M3 12h18m-7-7 7 7-7 7'
+ check:'M4 12l5 5L20 6'
 };
 const ico = {props:['name'],data:()=>({icons}),template:'<svg class="ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path :d="icons[name]"/></svg>'};
 const cache = new Map(),pending = new Map();
@@ -61,6 +70,59 @@ function textOf(n) {
 }
 const norm=s=>s.normalize('NFKD').replace(/[\s$§\u0300-\u036f]/g,'').toLowerCase();
 const label=r=>r.id==='B'?'全书':r.id==='CA'?'附录':r.id.startsWith('C')?'第 '+r.group+' 章':r.id;
+// Prefer direct continuations within the next two wide rows. Never move a
+// result above a premise, and keep the two branches from crossing on phones.
+function compactLayers(graph,columns){
+  const pending=graph.flat(),done=new Set(),rows=[];
+  while(pending.length){
+    const prev=rows.at(-1)||[];
+    const follows=n=>prev.some(p=>n.parents.includes(p.key));
+    const row=pending.slice(0,6).filter(n=>n.parents.every(k=>done.has(k)))
+      .sort((a,b)=>follows(b)-follows(a)).slice(0,columns);
+    if(prev.length===2&&row.length===2&&row[0].parents.includes(prev[1].key)&&row[1].parents.includes(prev[0].key))row.reverse();
+    for(const n of row){
+      done.add(n.key);
+      pending.splice(pending.indexOf(n),1);
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+function connector({start,end},edges,gap){
+  // The last few pixels are covered by the arrowhead on the receiving card.
+  const tip=gap-6;
+  if(start===end)return `M${start} 0 V${tip}`;
+  const dir=Math.sign(end-start),r=4,mid=Math.round((gap-8)/2);
+  // Separate the stems where two turns meet, or where a shared start
+  // and a shared end would otherwise make an ambiguous H-shaped link.
+  const split=edges.some(e=>e.start===start&&e.end!==end);
+  const joins=x=>edges.some(e=>e.end===x&&e.start!==start);
+  if(joins(start)||(split&&joins(end)))start+=dir*14;
+  return `M${start} 0 V${mid-r} Q${start} ${mid} ${start+dir*r} ${mid} H${end-dir*r} Q${end} ${mid} ${end} ${mid+r} V${tip}`;
+}
+// Draw immediate dependencies across the gap. Longer edges get a named link
+// instead of cutting through a card.
+function layoutGraph(graph,columns,width,gap){
+  const rows=[],placed=new Map();
+  for(const cells of columns===3?graph:compactLayers(graph,columns)){
+    const edges=[];
+    const nodes=cells.map((cell,j)=>{
+      const x=width*(j+.5)/cells.length,remote=[];
+      for(const key of cell.parents){
+        const p=placed.get(key);
+        if(p.row===rows.length-1){
+          edges.push({from:key,to:cell.key,start:p.x,end:x});
+        }else remote.push(p);
+      }
+      placed.set(cell.key,{row:rows.length,x,key:cell.key,title:cell.title});
+      return {...cell,refs:cell.refs.map(id=>byId.get(id)),local:!cell.key.includes('/'),
+        incoming:cell.parents.length>remote.length,remote};
+    });
+    for(const edge of edges)edge.path=connector(edge,edges,gap);
+    rows.push({nodes,edges});
+  }
+  return rows;
+}
 let fullText, searchLoader, serial=0;
 function buildIndex(){
   if(!searchLoader)searchLoader=readScript('search-data.js').then(()=>{
@@ -78,17 +140,33 @@ const app=createApp({
   components:{ico,ExtraLab:window.ExtraLab},
   data(){return {
     chapters,lessons,id:route().id,unit:null,drawer:false,openGroup:'1',settings:false,
-    map:false,upright:false,scale:1,pinned:'',answer:false,allOpen:false,digits:2,
-    done:get('done',[]),saved:get('saved',[]),size:get('size',18),autoProof:get('autoProof',false),
+    map:false,viewportWidth:innerWidth,flowWidth:innerWidth,flowGap:38,pinned:'',answer:false,allOpen:false,digits:2,
+    done:get('done',[]),saved:readBookmarks(),size:get('size',18),autoProof:get('autoProof',false),
     percent:0,position:'start',q:'',cursor:0,bookmarkMode:false,indexReady:false,indexFailed:false,
-    error:'',tex:'',copyText:'复制公式'
+    error:'',tex:'',copied:null,copyTimer:null
   }},
   computed:{
+    upright(){return this.map&&this.viewportWidth<700},
     item(){return byId.get(this.id)},
     chapter(){return byId.get('C'+this.item.group)},
-    heading(){return this.id==='B'?'全书推导图':this.unit.guide?this.item.title:this.item.title+' · 章图'},
     before(){return this.neighbor(-1)},after(){return this.neighbor(1)},
-    pinData(){return this.unit?.nodes.find(([k])=>k===this.pinned)},
+    layers(){return layoutGraph(this.unit.graph,this.viewportWidth<360?1:this.upright?2:3,this.flowWidth,this.flowGap)},
+    traceKeys(){
+      if(!this.pinned||!this.unit.graph)return null;
+      const nodes=this.unit.graph.flat(),prior=new Set([this.pinned]),later=new Set([this.pinned]);
+      // Build validation guarantees every parent occurs in an earlier layer.
+      for(const n of nodes)if(n.parents.some(k=>later.has(k)))later.add(n.key);
+      for(const n of nodes.reverse())if(prior.has(n.key))for(const k of n.parents)prior.add(k);
+      return new Set([...prior,...later]);
+    },
+    pinData(){
+      if(this.unit.graph){
+        const n=this.unit.graph.flat().find(n=>n.key===this.pinned);
+        return {proof:n.proof,caption:escape(n.title),note:n.note};
+      }
+      const [key,,note,caption]=this.unit.nodes.find(([k])=>k===this.pinned);
+      return {proof:this.id+'/'+key,note,caption};
+    },
     outline(){return this.unit.guide?[['start','问题与概念'],['example','例子'],['proof','推导'],['check','自测']]:[['start',this.id==='B'?'全书概览':'本章概览'],['proof','推导']]},
     step(){return 10**this.digits},
     base(){return Math.floor(Math.SQRT2*this.step/10)*10},
@@ -129,14 +207,23 @@ const app=createApp({
   },
   watch:{
     size(v){store('size',v)},autoProof(v){store('autoProof',v)},q(){this.cursor=0;this.$refs.results.scrollTop=0},
-    map(v){if(!v)document.documentElement.classList.remove('upright')},
+    upright(v){document.documentElement.classList.toggle('upright',v)},
+    drawer(open){if(open)nextTick(this.revealCurrent)},
   },
   mounted(){
+    this.flowSize=new ResizeObserver(([{target,contentRect}])=>{
+      this.flowWidth=contentRect.width;
+      this.flowGap=parseFloat(getComputedStyle(target).getPropertyValue('--gap'));
+    });
     window.addEventListener('hashchange',()=>this.navigate());
-    window.addEventListener('resize',()=>{if(this.map)this.zoom(0);this.scrollInfo()});
+    window.addEventListener('resize',()=>{
+      this.viewportWidth=innerWidth;
+      this.scrollInfo();
+    });
     window.addEventListener('scroll',this.scrollInfo,{passive:true});
     window.addEventListener('keydown',this.keys);
     document.addEventListener('click',e=>{
+      if(this.settings&&!e.target.closest('.settings-menu'))this.settings=false;
       const m=e.target.closest('main [data-tex]');
       if(m && getSelection().isCollapsed && !e.target.closest('a,.trace-btn'))this.inspect(m);
       const a=e.target.closest('a[href^="#/"]');
@@ -153,11 +240,22 @@ const app=createApp({
   },
   methods:{
     math,
+    refLabel(r){return lessonIds.has(r.id)?'§'+r.id:label(r)},
     path(r){return path(r.id,this.map?'map':'')},
     name(r){return label(r)+'　'+r.title},
     neighbor(dir){const list=this.map||!this.unit.guide?catalog:lessons;return list[list.indexOf(this.item)+dir]},
     onNav(e){if(e.target.closest('a'))this.drawer=false},
-    toggleGroup(k){this.openGroup=this.openGroup===k?'':k},
+    revealCurrent(){
+      this.$refs.nav.querySelector('.here')?.scrollIntoView({block:'nearest'});
+    },
+    async toggleGroup(k,button){
+      const top=button?.getBoundingClientRect().top;
+      this.openGroup=this.openGroup===k?'':k;
+      await nextTick();
+      if(!button)return this.revealCurrent();
+      // Collapsing the preceding chapter can move the clicked header.
+      this.$refs.nav.scrollTop+=button.getBoundingClientRect().top-top;
+    },
     async navigate(){
       const token=++serial,{id,anchor}=route(),map=anchor==='map';
       this.drawer=false;this.settings=false;this.error='';
@@ -166,14 +264,20 @@ const app=createApp({
       if(token!==serial)return;
       const change=id!==this.id||this.unit!==data;
       if(change){this.answer=false;this.digits=2}
+      mapSize.disconnect();
+      this.flowSize.disconnect();
       this.clearPin();this.id=id;this.unit=data;this.map=map;
-      this.openGroup=this.item.group;this.upright=map&&innerWidth<700;
-      document.documentElement.classList.toggle('upright',this.upright);
+      this.openGroup=this.item.group;
       document.title=label(this.item)+' '+this.item.title+' · 数学分析自学读本';
       if(data.guide)store('last',id);
       await nextTick();
       if(token!==serial)return;
       if(change||!this.$refs.original.querySelector('.card-note'))this.prepare();
+      // The same board stays mounted when switching between reading and map views.
+      for(const link of $$(this.$refs.original,'a.mapref')){
+        const target=link.hash.split('/')[1];
+        link.setAttribute('href',path(target,map?'map':link.dataset.node));
+      }
       for(const article of $$(this.$refs.original,'.card')){
         this.setTrigger(article);
         const lead=$(article,'.lead');
@@ -182,9 +286,12 @@ const app=createApp({
           else $(article,'.prose').prepend(lead);
         }
       }
-      const nav=this.$refs.nav,link=nav.querySelector('.here');
-      if(id==="1.1")nav.scrollTop=0;else if(link)nav.scrollTop+=link.getBoundingClientRect().top-nav.getBoundingClientRect().top-100;
-      if(map){this.zoom(0);this.$refs.wrap.scrollTo(0,0)}
+      this.revealCurrent();
+      if(map){
+        if(data.graph)this.flowSize.observe(this.$refs.flow);
+        else mapSize.observe($(this.$refs.wrap,'.board-size'));
+        this.$refs.wrap.scrollTo(0,0);
+      }
       const target=data.nodes.find(n=>n[0]===anchor);
       if(target){
         const card=$(this.$refs.original,'.card[data-node="'+target[0]+'"]');
@@ -237,6 +344,16 @@ const app=createApp({
       }
     },
     boardKey(e){if(e.target.matches('.trace-btn')&&['Enter',' '].includes(e.key)){e.preventDefault();e.target.click()}},
+    selectStep(e,key){
+      if(e.target.closest('a,[data-tex]')||!getSelection().isCollapsed)return;
+      this.pinned=this.pinned===key?'':key;
+    },
+    locateStep(key){
+      const node=$(this.$refs.wrap,'.flow-node[data-node="'+key+'"]');
+      this.pinned=key;
+      $(node,'h2 button').focus({preventScroll:true});
+      node.scrollIntoView({block:'center'});
+    },
     clearPin(){
       this.pinned='';
       const root=this.$refs.original;if(!root)return;
@@ -263,13 +380,7 @@ const app=createApp({
     },
     showMap(map){
       if(this.map===map)return;
-      location.hash=path(this.id,map?'map':this.pinned);
-    },
-    setUpright(v){this.upright=v;document.documentElement.classList.toggle('upright',v);this.zoom(0)},
-    zoom(step){
-      const wrap=this.$refs.wrap;if(!wrap)return;
-      const fit=(wrap.clientWidth-2)/(this.upright?1728:1800);
-      this.scale=step?Math.max(fit,Math.min(2.8,this.scale*(step>0?1.22:1/1.22))):fit;
+      location.hash=path(this.id,map?'map':this.pinned.includes('/')?'':this.pinned);
     },
     jump(k){document.getElementById(k)?.scrollIntoView({block:'start'})},
     scrollInfo(){
@@ -280,7 +391,15 @@ const app=createApp({
       this.position=this.percent>99?this.outline.at(-1)[0]:current.at(-1)?.[0]||'start';
     },
     toggleDone(){this.done=this.done.includes(this.id)?this.done.filter(k=>k!==this.id):[...this.done,this.id];store('done',this.done)},
-    toggleSaved(){this.saved=this.saved.includes(this.id)?this.saved.filter(k=>k!==this.id):[this.id,...this.saved];store('saved',this.saved)},
+    toggleSaved(){
+      if(!lessonIds.has(this.id))return;
+      this.saved=this.saved.includes(this.id)?this.saved.filter(k=>k!==this.id):[this.id,...this.saved];
+      store('saved',this.saved);
+    },
+    closeSettings(){this.settings=false;this.$refs.settingsButton.focus()},
+    onSettingsFocusOut(e){
+      if(e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget))this.settings=false;
+    },
     openSearch(){
       this.q='';this.cursor=0;this.bookmarkMode=false;
       this.$refs.finder.showModal();this.$refs.query.focus();
@@ -297,7 +416,8 @@ const app=createApp({
     },
     keys(e){
       if(e.isComposing||e.defaultPrevented||document.querySelector('dialog[open]'))return;
-      if(e.key==='Escape'){this.drawer=false;this.settings=false;this.clearPin();return}
+      if(e.key==='Escape'&&this.settings){this.closeSettings();return}
+      if(e.key==='Escape'){this.drawer=false;this.clearPin();return}
       if(e.target.matches('input,textarea,[role="slider"]')||this.settings)return;
       if(e.key==='/'||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k')){e.preventDefault();this.openSearch();return}
       if(e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||this.drawer||!this.unit)return;
@@ -305,13 +425,15 @@ const app=createApp({
       if(e.key==='ArrowLeft'&&this.before)location.hash=this.path(this.before);
     },
     inspect(m){
-      this.tex=normalizeTex(m.dataset.tex);this.copyText='复制公式';
+      this.tex=normalizeTex(m.dataset.tex);this.copied=null;
       this.$refs.zoomed.replaceChildren(m.cloneNode(true));this.$refs.formula.showModal();
     },
     async copy(){
       let ok=false;
       try{await navigator.clipboard.writeText(this.tex);ok=true}catch{this.$refs.code.select();ok=document.execCommand('copy')}
-      this.copyText=ok?'已复制':'已选中，请手动复制';
+      clearTimeout(this.copyTimer);
+      this.copied=ok;
+      if(ok)this.copyTimer=setTimeout(()=>{this.copied=null},1500);
     },
     print(){window.print()}
   }

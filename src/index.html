@@ -29,36 +29,48 @@
         <path d="M6 26H30M10 29V7" fill="none" stroke="#999" stroke-width="1.2"/>
         <path d="M5.5 22.5C10 22 12.5 10 17 13S20 27 29 7" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
         <circle cx="17" cy="13" r="2.5" fill="#fff"/>
-      </svg><strong>数学分析教程</strong><span>自学读本</span>
+      </svg><strong>数学分析教程</strong>
     </a>
     <button class="search-opener" aria-label="搜索读本" @click="openSearch"><ico name="search"></ico><span>搜索小节、定理或公式</span><kbd>Ctrl K</kbd></button>
     <div class="mast-right">
       <button class="icon-btn" @click="bookmarks" aria-label="我的收藏" title="我的收藏"><ico name="bookmark"></ico><small v-if="saved.length">{{saved.length}}</small></button>
-      <button class="icon-btn" aria-label="阅读设置" title="阅读设置" @click="settings=true">Aa</button>
+      <div class="settings-menu" @focusout="onSettingsFocusOut">
+        <button ref="settingsButton" class="icon-btn" aria-label="阅读设置" title="阅读设置" :aria-expanded="settings" aria-controls="preferences" @click="settings=!settings;drawer=false">Aa</button>
+        <div v-show="settings" id="preferences" class="preferences" role="group" aria-label="阅读设置">
+          <div class="line-title"><b>阅读设置</b><button aria-label="关闭阅读设置" @click="closeSettings"><ico name="close"></ico></button></div>
+          <div class="setting"><label for="type-size">正文字号</label><input type="range" id="type-size" min="16" max="23" step="1" v-model.number="size"><output for="type-size">{{size}} px</output></div>
+          <label class="switch"><input type="checkbox" v-model="autoProof">进入新小节时展开全部推导</label>
+        </div>
+      </div>
       <button class="icon-btn" title="打印当前页" aria-label="打印当前页" @click="print"><ico name="print"></ico></button>
     </div>
     <div class="scroll-line" :style="{width:percent+'%'}"></div>
   </header>
   <div v-if="drawer" class="curtain" @click="drawer=false"></div>
   <aside class="library" aria-label="章节目录">
-    <div class="lib-head"><strong>全书目录</strong><button @click="openGroup=openGroup===item.group?'':item.group" v-if="item.group!='B'">{{openGroup===item.group?'收起':'定位本章'}}<ico name="focus"></ico></button></div>
+    <div class="lib-head"><strong>全书目录</strong><button @click="toggleGroup(item.group)" v-if="item.group!='B'">{{openGroup===item.group?'收起':'定位本章'}}</button></div>
     <nav ref="nav" @click="onNav">
       <a class="booklink" href="#/B/map"><ico name="grid"></ico>全书推导图</a>
       <div class="chapter" :class="{current:ch.group===item.group}" v-for="ch in chapters" :key="ch.id">
-        <button :aria-expanded="openGroup===ch.group" @click="toggleGroup(ch.group)"><b>{{ch.group==='A'?'附':ch.group.padStart(2,'0')}}</b><span>{{ch.title}}</span><ico name="down"></ico></button>
+        <button :aria-expanded="openGroup===ch.group" @click="toggleGroup(ch.group,$event.currentTarget)"><b>{{ch.group==='A'?'附':ch.group.padStart(2,'0')}}</b><span>{{ch.title}}</span><ico name="down"></ico></button>
         <div v-if="openGroup===ch.group" class="chapter-links">
           <a :href="'#/'+ch.id+'/map'" :class="{here:id===ch.id}"><i><ico name="grid"></ico></i>本章推导图</a>
-          <a v-for="s in lessons.filter(v=>v.group===ch.group)" :key="s.id" :class="{here:id===s.id}" :href="'#/'+s.id" :aria-current="id===s.id?'page':null"><i>{{s.id}}</i><span>{{s.title}}</span><ico v-if="done.includes(s.id)" name="check"></ico></a>
+          <a v-for="s in lessons.filter(v=>v.group===ch.group)" :key="s.id" :class="{here:id===s.id}" :href="path(s)" :aria-current="id===s.id?'page':null"><i>{{s.id}}</i><span>{{s.title}}</span><ico v-if="done.includes(s.id)" name="check"></ico></a>
         </div>
       </div>
     </nav>
-    <div class="lib-bottom"><div><span>已学完</span><span><b>{{done.length}}</b> / {{lessons.length}} 节</span></div><progress :value="done.length" :max="lessons.length"></progress></div>
+    <div class="lib-bottom">
+      <progress aria-label="学习进度" :value="done.length" :max="lessons.length"></progress>
+      <span><b>{{done.length}}</b>/{{lessons.length}}</span>
+    </div>
   </aside>
   <div class="spread" v-if="unit" :key="id">
     <main>
       <div class="section-actions">
-        <div class="crumb"><button v-if="map" @click="drawer=true" title="目录"><ico name="menu"></ico></button>
-          <a v-if="item.group!=='B'" :href="'#/C'+item.group+'/map'">{{item.group==='A'?'附录':'第 '+item.group+' 章'}} · {{chapter.title}}</a><span v-else>全书总览</span>
+        <div class="crumb">
+          <button v-if="map" @click="drawer=true" aria-label="展开目录" title="目录"><ico name="menu"></ico></button>
+          <a v-else-if="item.group!=='B'" :href="'#/C'+item.group+'/map'">{{item.group==='A'?'附录':'第 '+item.group+' 章'}} · {{chapter.title}}</a>
+          <span v-else>全书总览</span>
         </div>
         <div class="modes">
           <button @click="showMap(false)" :aria-pressed="!map"><ico name="read"></ico>{{unit.guide?'自学':'概览'}}</button>
@@ -66,10 +78,11 @@
         </div>
       </div>
       <section class="intro" id="start" v-if="!map">
-        <div class="chapter-heading"><h1><span v-if="unit.guide">§ {{id}}</span>{{heading}}</h1>
-          <button title="收藏本页" aria-label="收藏本页" class="icon-btn" :aria-pressed="saved.includes(id)" @click="toggleSaved"><ico name="bookmark"></ico></button>
-        </div>
         <template v-if="unit.guide">
+          <div class="chapter-heading">
+            <h1><span>§ {{id}}</span>{{item.title}}</h1>
+            <button title="收藏本节" aria-label="收藏本节" class="icon-btn" :aria-pressed="saved.includes(id)" @click="toggleSaved"><ico name="bookmark"></ico></button>
+          </div>
           <nav class="mobile-jump"><button v-for="[key,text] in outline.slice(1)" @click="jump(key)">{{text}}<ico name="down"></ico></button></nav>
           <h2 class="question" v-html="math(unit.guide.q)"></h2>
           <p v-html="math(unit.guide.intro)"></p>
@@ -107,34 +120,55 @@
             <extra-lab v-if="['1.2','14.6','15.2'].includes(id)" :key="id" :section="id"></extra-lab>
           </section>
         </template>
+        <template v-else-if="id==='B'">
+          <div class="chapter-heading"><h1>全书推导图</h1></div>
+          <p>沿着实数、极限、微积分和级数的联系，找到想读的章节。点击框内的章号进入章图。</p>
+        </template>
         <div v-else class="overview">
-          <p>{{id==='B'?'沿着实数、极限、微积分和级数的联系，找到想读的章节。点击框内的章号进入章图。':'按下面的节号进入自学页，或继续向下阅读各个结论之间的联系。'}}</p>
-          <div v-if="id!=='B'"><a v-for="s in lessons.filter(l=>l.group===item.group)" :href="'#/'+s.id">{{s.id}}　{{s.title}}</a></div>
+          <a v-for="s in lessons.filter(l=>l.group===item.group)" :href="'#/'+s.id">{{s.id}}　{{s.title}}</a>
         </div>
       </section>
-      <div v-if="map" class="map-actions">
-        <button :aria-pressed="!upright" @click="setUpright(false)">横版</button>
-        <button :aria-pressed="upright" @click="setUpright(true)">竖版</button>
-        <button aria-label="缩小" @click="zoom(-1)">−</button>
-        <button @click="zoom(0)">{{Math.round(scale*100)}}% · 适宽</button>
-        <button aria-label="放大" @click="zoom(1)">＋</button>
-        <span :style="{visibility:pinned?'hidden':'visible'}">点选内容框查看推导关系</span>
-      </div>
       <section id="proof" :class="map?'map-wrap':'column'" ref="wrap">
-        <div v-if="!map" class="proof-head"><h2 class="subhead">推导</h2><button @click="toggleAll">{{allOpen?'全部收起':'全部展开'}}<ico :name="allOpen?'up':'down'"></ico></button></div>
-        <div class="board-size" :style="map?{width:(scale*(upright?1728:1800))+'px',height:(scale*(upright?2050:1350))+'px','--scale':scale}:{}">
+        <div v-if="!map" class="proof-head"><h2 class="subhead">推导</h2><button @click="toggleAll">{{allOpen?'全部收起':'全部展开'}}</button></div>
+        <div class="board-size" :class="{'overview-map':map && unit.graph}">
           <div ref="original" class="original" v-html="unit.html" @click="boardClick" @keydown="boardKey"></div>
+          <div v-if="map && unit.graph" ref="flow" class="flow" @click.self="clearPin">
+            <div v-for="(row,index) in layers" :key="index" class="flow-row" @click.self="clearPin">
+              <svg v-if="row.edges.length" class="flow-lines" :view-box.camel="'0 0 '+flowWidth+' '+flowGap" preserveAspectRatio="none" aria-hidden="true">
+                <path v-for="edge in row.edges" :key="edge.from+'>'+edge.to" :d="edge.path" vector-effect="non-scaling-stroke"
+                      :class="{dim:traceKeys && !(traceKeys.has(edge.from) && traceKeys.has(edge.to))}"/>
+              </svg>
+              <article v-for="n in row.nodes" :key="n.key" class="flow-node" :data-node="n.key"
+                       :class="{incoming:n.incoming,main:n.local,pin:pinned===n.key,dim:traceKeys && !traceKeys.has(n.key)}"
+                       @click="selectStep($event,n.key)">
+                <h2>
+                  <span class="flow-refs">
+                    <a v-for="r in n.refs" :key="r.id" class="mapref" :href="path(r)" :title="name(r)">{{refLabel(r)}}</a>
+                  </span>
+                  <button :aria-expanded="pinned===n.key">{{n.title}}</button>
+                </h2>
+                <p v-html="math(n.step)"></p>
+                <div v-if="n.remote.length" class="flow-sources">
+                  <button v-for="parent in n.remote" :key="parent.key" @click.stop="locateStep(parent.key)">↑ {{parent.title}}</button>
+                </div>
+              </article>
+            </div>
+          </div>
         </div>
       </section>
       <aside v-if="map && pinned" class="note-pop" role="region" aria-label="选中框的说明">
-        <div><b v-html="pinData[3]"></b><button class="icon-btn" @click="clearPin" aria-label="关闭说明"><ico name="close"></ico></button></div>
-        <p v-html="math(pinData[2])"></p><a :href="'#/'+id+'/'+pinned">查看完整推导 <ico name="arrow"></ico></a>
+        <div>
+          <a :href="'#/'+pinData.proof" title="查看完整推导" v-html="pinData.caption"></a>
+          <button class="icon-btn" @click="clearPin" aria-label="关闭说明"><ico name="close"></ico></button>
+        </div>
+        <p v-html="math(pinData.note)"></p>
       </aside>
       <section v-if="!map && unit.guide" id="check" class="quiz">
-        <h2 class="subhead">自测</h2>
+        <h2 class="subhead">
+          <button class="answer-btn" @click="answer=!answer" :aria-expanded="answer" aria-controls="quiz-answer" aria-label="自测解答" :title="answer?'收起解答':'查看解答'">自测</button>
+        </h2>
         <p v-html="math(unit.guide.ask)"></p>
-        <button class="answer-btn" @click="answer=!answer" :aria-expanded="answer">{{answer?'收起解答':'查看解答'}}<ico :name="answer?'up':'down'"></ico></button>
-        <p v-if="answer" class="answer" v-html="math(unit.guide.answer)"></p>
+        <p v-show="answer" id="quiz-answer" class="answer" v-html="math(unit.guide.answer)"></p>
       </section>
       <div v-if="!map && unit.guide" class="finish"><button @click="toggleDone" :aria-pressed="done.includes(id)"><ico name="check"></ico>{{done.includes(id)?'已学完本节':'标记本节已学完'}}</button></div>
       <footer class="foot-links">
@@ -168,19 +202,18 @@
       </div>
     </div>
   </dialog>
-  <dialog ref="formula" @click.self="$refs.formula.close()">
-    <div class="formula-wrap"><div class="line-title"><b>公式 · LaTeX</b><button aria-label="关闭" @click="$refs.formula.close()"><ico name="close"></ico></button></div>
-      <div ref="zoomed" class="zoomed"></div><textarea ref="code" readonly :value="tex" @click="$event.target.select()"></textarea><button @click="copy" class="answer-btn">{{copyText}}</button>
+  <dialog ref="formula" aria-labelledby="formula-title" @click.self="$refs.formula.close()">
+    <div class="formula-wrap" tabindex="-1" autofocus>
+      <div class="line-title">
+        <b id="formula-title">公式 · LaTeX</b>
+        <button class="icon-btn" aria-label="复制公式" :title="copied?'已复制':'复制公式'" @click="copy"><ico :name="copied?'check':'copy'"></ico></button>
+        <button class="icon-btn" aria-label="关闭" @click="$refs.formula.close()"><ico name="close"></ico></button>
+      </div>
+      <div ref="zoomed" class="zoomed"></div>
+      <textarea ref="code" readonly :value="tex" @click="$event.target.select()"></textarea>
+      <p v-if="copied===false" role="status">已选中，请手动复制</p>
     </div>
   </dialog>
-  <div v-if="settings" class="shade" @click.self="settings=false">
-    <div role="dialog" aria-label="阅读设置" class="preferences"><div class="line-title"><b>阅读设置</b><button aria-label="关闭" @click="settings=false"><ico name="close"></ico></button></div>
-      <div class="setting"><label for="type-size">正文字号</label><input type="range" id="type-size" min="16" max="23" step="1" v-model.number="size"><span>{{size}} px</span></div>
-      <label class="switch"><input type="checkbox" v-model="autoProof">进入新小节时展开全部推导</label>
-      <p>点击正文里的公式可查看和复制 LaTeX。</p>
-      <p>据常庚哲、史济怀《数学分析教程》配套推导图整理。导读、框内说明、例子与自测为本读本增写。</p>
-    </div>
-  </div>
 </div></div>
 </body>
 </html>

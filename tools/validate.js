@@ -24,5 +24,10 @@ for(const group of groups.concat('B')){
   }
  }
 }
+for(const [key,rows] of Object.entries(read('maps'))){
+ for(const [node,,title,step] of rows.flat()){
+   check(title,key+' '+node);check(step,key+' '+node);
+ }
+}
 console.log({count,bad,total,unique:notes.size});
 if(bad||total!==1033)process.exitCode=1;

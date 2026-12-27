@@ -45,6 +45,8 @@ def neutral_board(key,source):
     return out
 
 catalog = load('catalog')
+maps = load('maps')
+assert maps.keys()=={key for key,*_ in catalog if '.' not in key}
 guides,previous = {},load("prerequisites")
 for group in [str(n) for n in range(1,19)]+["A"]:
     part=load(group)
@@ -67,6 +69,39 @@ notes={}
 for p in (content/'notes').glob('*.json'):
     notes.update(json.loads(read(p)))
 assert set(notes)=={r[0] for r in catalog}, set(r[0] for r in catalog)-set(notes)
+
+def overview(key,tree):
+    # A local letter points at a synthesis in the overview. A page/node
+    # reference inserts a specific intermediate proof from the level below.
+    local={a.get('data-node'):[l.get('href').split('/')[1] for l in classes(a,'mapref')]
+           for a in classes(tree,'card')}
+    children={k for k,_,g,_ in catalog if (k.startswith('C') if key=='B' else '.' in k and 'C'+g==key)}
+    seen,referenced,rows=set(),set(),[]
+    for layer in maps[key]:
+        assert 1<=len(layer)<=3
+        row=[]
+        for node,parents,name,step in layer:
+            parents=parents.split()
+            assert name and step and not set(parents)-seen and len(set(parents))==len(parents),(key,node,parents)
+            assert node not in seen and node not in [n['key'] for n in row],(key,node)
+            if node in local:
+                refs=local[node]
+                proof=key+'/'+node
+                note=notes[key][node]
+            else:
+                page,anchor=node.split('/')
+                assert page in children,(key,node)
+                refs=[page]
+                proof=node
+                note=notes[page][anchor]
+            referenced.update(refs)
+            links.append((key,proof))
+            row.append(dict(key=node,parents=parents,title=name,step=step,refs=refs,proof=proof,note=note))
+        rows.append(row)
+        seen.update(n['key'] for n in row)
+    assert local.keys()<=seen and children<=referenced,(key,local.keys()-seen,children-referenced)
+    return rows
+
 for key,title,chapter,subtitle in catalog:
     frag = neutral_board(key,read(content/'sections'/(key+'.html')))
     tree=html.fragment_fromstring(frag,create_parent=True)
@@ -120,6 +155,8 @@ for key,title,chapter,subtitle in catalog:
     search.append([key,'',title,' '.join([subtitle,index_text(classes(tree,'assume')[0]),*(guide or {}).values()]),guide['q'] if guide else '',None])
     items.append(dict(id=key,title=title,group=chapter,sub=subtitle))
     payload=dict(html=frag,guide=guide,related=previous.get(key,[]),nodes=card_list)
+    if key in maps:
+        payload['graph']=overview(key,tree)
     save('units/'+key+'.js', 'window.loadLesson('+dump(key)+','+dump(payload)+');\n')
 for key,target in links: assert target in targets,(key,target)
 save('catalog.js','window.CATALOG='+dump(items)+';\n')
