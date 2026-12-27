@@ -1,0 +1,15 @@
+# Generated site and offline bundles
+/reader/
+/*.zip
+# Local development
+.venv/
+__pycache__/
+*.py[cod]
+node_modules/
+*.log
+.env
+.env.*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

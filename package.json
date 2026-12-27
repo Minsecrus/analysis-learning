@@ -1,0 +1,10 @@
+{
+  "name": "analysis-learning",
+  "private": true,
+  "scripts": {
+    "test": "node tools/validate.js && node tools/audit.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}
